@@ -1,0 +1,592 @@
+{
+  "name": "AWS Billing Comparison & Spike Detection (Fixed)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "billing-comparison",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [
+        -2864,
+        0
+      ],
+      "id": "1029bcd9-ef6c-428b-a528-722254560d54",
+      "name": "Manual Trigger Webhook",
+      "webhookId": "billing-comparison-webhook"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "monthDay"
+            },
+            {
+              "field": "hour"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -2864,
+        192
+      ],
+      "id": "ff16b3f3-83ff-427e-83f8-2879b57e285e",
+      "name": "Monthly Cron Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Multi-Month Date Calculator - supports ranges\nconst now = new Date();\n\n// Determine if triggered by webhook or cron\nconst webhookData = $input.first().json.body || {};\nconst isWebhook = webhookData.from_month || webhookData.to_month;\n\nlet months = [];\nlet comparisonType = '2-month'; // or 'multi-month'\n\nif (isWebhook) {\n  // Manual trigger with custom months\n  const fromMonth = webhookData.from_month; // Format: YYYY-MM\n  const toMonth = webhookData.to_month; // Format: YYYY-MM\n  \n  if (!fromMonth || !toMonth) {\n    throw new Error('Missing from_month or to_month parameter. Format: YYYY-MM');\n  }\n  \n  // Parse dates\n  const [year1, mon1] = fromMonth.split('-').map(Number);\n  const [year2, mon2] = toMonth.split('-').map(Number);\n  \n  const startDate = new Date(year1, mon1 - 1, 1);\n  const endDate = new Date(year2, mon2 - 1, 1);\n  \n  // Validate not in future\n  if (startDate > now || endDate > now) {\n    throw new Error('Cannot compare future months. Please provide past months only.');\n  }\n  \n  // Calculate all months in range\n  let currentDate = new Date(startDate);\n  while (currentDate <= endDate) {\n    const monthStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);\n    const monthEnd = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);\n    const monthName = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`;\n    \n    months.push({\n      name: monthName,\n      start_date: monthStart.toISOString().split('T')[0],\n      end_date: monthEnd.toISOString().split('T')[0]\n    });\n    \n    // Move to next month\n    currentDate.setMonth(currentDate.getMonth() + 1);\n  }\n  \n  // Determine comparison type\n  comparisonType = months.length === 2 ? '2-month' : 'multi-month';\n  \n} else {\n  // Cron trigger - compare last 2 months (default behavior)\n  const month1Start = new Date(now.getFullYear(), now.getMonth() - 2, 1);\n  const month1End = new Date(now.getFullYear(), now.getMonth() - 1, 0);\n  const month1Name = `${month1Start.getFullYear()}-${String(month1Start.getMonth() + 1).padStart(2, '0')}`;\n  \n  const month2Start = new Date(now.getFullYear(), now.getMonth() - 1, 1);\n  const month2End = new Date(now.getFullYear(), now.getMonth(), 0);\n  const month2Name = `${month2Start.getFullYear()}-${String(month2Start.getMonth() + 1).padStart(2, '0')}`;\n  \n  months = [\n    {\n      name: month1Name,\n      start_date: month1Start.toISOString().split('T')[0],\n      end_date: month1End.toISOString().split('T')[0]\n    },\n    {\n      name: month2Name,\n      start_date: month2Start.toISOString().split('T')[0],\n      end_date: month2End.toISOString().split('T')[0]\n    }\n  ];\n  comparisonType = '2-month';\n}\n\n// Create comparison ID\nconst firstMonth = months[0].name;\nconst lastMonth = months[months.length - 1].name;\nconst comparisonId = months.length === 2 \n  ? `${firstMonth}_vs_${lastMonth}_${Date.now()}`\n  : `${firstMonth}_to_${lastMonth}_${Date.now()}`;\n\n// For backward compatibility, also expose month1 and month2\nconst month1 = months[0];\nconst month2 = months[months.length - 1];\n\nreturn [{\n  json: {\n    comparison_id: comparisonId,\n    comparison_type: comparisonType,\n    trigger_type: isWebhook ? 'manual' : 'cron',\n    months: months,\n    month_count: months.length,\n    // Backward compatibility\n    month1: month1,\n    month2: month2,\n    period_range: `${firstMonth} to ${lastMonth}`,\n    generated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2640,
+        96
+      ],
+      "id": "a8498ed9-4c11-42d1-940b-becf2cdbf80b",
+      "name": "Date Calculator"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build AWS CLI command for all months\nconst data = $input.first().json;\nconst months = data.months || [];\n\nif (months.length === 0) {\n  throw new Error('No months data available');\n}\n\nconst startDate = months[0].start_date;\nconst endDate = months[months.length - 1].end_date;\n\nconst awsCommand = `aws ce get-cost-and-usage --time-period Start=${startDate},End=${endDate} --granularity DAILY --metrics UnblendedCost --group-by Type=DIMENSION,Key=SERVICE`;\n\nreturn [{\n  json: {\n    ...data,\n    aws_command: awsCommand\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2416,
+        96
+      ],
+      "id": "64a22db7-83c1-4900-89fc-debb2cd7964e",
+      "name": "Build AWS Command"
+    },
+    {
+      "parameters": {
+        "command": "={{ $json.aws_command }}"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -2192,
+        96
+      ],
+      "id": "129f9b23-2ebc-49b4-baa4-04ab86d6ff72",
+      "name": "Query All Months",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AWS result for all months and organize by month\nconst dateContext = $('Date Calculator').first().json;\nconst awsResult = $input.first().json;\n\nif (awsResult.stderr) {\n  throw new Error(`AWS CLI Error: ${awsResult.stderr}`);\n}\n\nconst awsData = JSON.parse(awsResult.stdout);\nconst months = dateContext.months || [];\nconst comparisonType = dateContext.comparison_type;\n\n// Group AWS data by month\nconst monthlyData = {};\n\nfor (const month of months) {\n  monthlyData[month.name] = {\n    ResultsByTime: []\n  };\n}\n\n// Organize results by month\nfor (const period of (awsData.ResultsByTime || [])) {\n  const periodDate = period.TimePeriod.Start;\n  \n  // Find which month this period belongs to\n  for (const month of months) {\n    if (periodDate >= month.start_date && periodDate <= month.end_date) {\n      monthlyData[month.name].ResultsByTime.push(period);\n      break;\n    }\n  }\n}\n\n// For backward compatibility with 2-month comparisons\nconst month1_raw_data = monthlyData[months[0].name];\nconst month2_raw_data = monthlyData[months[months.length - 1].name];\n\nreturn [{\n  json: {\n    comparison_id: dateContext.comparison_id,\n    comparison_type: comparisonType,\n    trigger_type: dateContext.trigger_type,\n    generated_at: dateContext.generated_at,\n    months: months,\n    month_count: months.length,\n    period_range: dateContext.period_range,\n    // Backward compatibility\n    month1: months[0],\n    month2: months[months.length - 1],\n    month1_raw_data: month1_raw_data,\n    month2_raw_data: month2_raw_data,\n    // All months data\n    all_months_data: monthlyData\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1968,
+        96
+      ],
+      "id": "73c9ed81-5e4e-4a55-b90c-22972219d011",
+      "name": "Parse All Months Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Comprehensive multi-month cost analysis and spike detection\nconst data = $input.first().json;\nconst comparisonType = data.comparison_type || '2-month';\nconst allMonthsData = data.all_months_data || {};\nconst months = data.months || [];\n\nfunction processMonthData(rawData, monthInfo) {\n  const results = rawData.ResultsByTime || [];\n  const dailyCosts = [];\n  const serviceBreakdown = {};\n  let totalCost = 0;\n  \n  for (const period of results) {\n    const date = period.TimePeriod.Start;\n    let dayCost = 0;\n    \n    for (const group of (period.Groups || [])) {\n      const service = group.Keys[0] || 'Unknown';\n      const cost = parseFloat(group.Metrics?.UnblendedCost?.Amount || 0);\n      \n      dayCost += cost;\n      totalCost += cost;\n      \n      if (!serviceBreakdown[service]) {\n        serviceBreakdown[service] = { total: 0, daily: {} };\n      }\n      serviceBreakdown[service].total += cost;\n      serviceBreakdown[service].daily[date] = (serviceBreakdown[service].daily[date] || 0) + cost;\n    }\n    \n    // Calculate week number\n    const dayOfMonth = parseInt(date.split('-')[2]);\n    const weekNumber = Math.ceil(dayOfMonth / 7);\n    \n    dailyCosts.push({\n      date,\n      cost: parseFloat(dayCost.toFixed(2)),\n      week: weekNumber\n    });\n  }\n  \n  // Sort services by total cost\n  const sortedServices = Object.entries(serviceBreakdown)\n    .map(([service, data]) => ({\n      service,\n      total_cost: parseFloat(data.total.toFixed(2)),\n      percentage: totalCost > 0 ? parseFloat(((data.total / totalCost) * 100).toFixed(2)) : 0,\n      daily: data.daily\n    }))\n    .sort((a, b) => b.total_cost - a.total_cost);\n  \n  return {\n    total_cost: parseFloat(totalCost.toFixed(2)),\n    daily_costs: dailyCosts,\n    service_breakdown: sortedServices,\n    average_daily_cost: dailyCosts.length > 0 ? parseFloat((totalCost / dailyCosts.length).toFixed(2)) : 0\n  };\n}\n\nfunction detectSpikes(dailyCosts, avgCost, threshold = 1.5) {\n  const spikes = [];\n  \n  for (const day of dailyCosts) {\n    if (day.cost > avgCost * threshold) {\n      spikes.push({\n        date: day.date,\n        week: day.week,\n        cost: day.cost,\n        average: avgCost,\n        spike_factor: parseFloat((day.cost / avgCost).toFixed(2)),\n        deviation: parseFloat((day.cost - avgCost).toFixed(2)),\n        deviation_percentage: parseFloat((((day.cost - avgCost) / avgCost) * 100).toFixed(2))\n      });\n    }\n  }\n  \n  return spikes;\n}\n\n// Process both months\nconst month1Analysis = processMonthData(data.month1_raw_data, data.month1);\nconst month2Analysis = processMonthData(data.month2_raw_data, data.month2);\n\n// Detect spikes in both months\nconst month1Spikes = detectSpikes(month1Analysis.daily_costs, month1Analysis.average_daily_cost);\nconst month2Spikes = detectSpikes(month2Analysis.daily_costs, month2Analysis.average_daily_cost);\n\n// Calculate comparison metrics\nconst costDifference = month2Analysis.total_cost - month1Analysis.total_cost;\nconst percentageChange = month1Analysis.total_cost > 0 \n  ? parseFloat(((costDifference / month1Analysis.total_cost) * 100).toFixed(2))\n  : 0;\n\n// Compare top services\nconst allServices = new Set([\n  ...month1Analysis.service_breakdown.map(s => s.service),\n  ...month2Analysis.service_breakdown.map(s => s.service)\n]);\n\nconst serviceComparison = [];\nfor (const service of allServices) {\n  const m1Service = month1Analysis.service_breakdown.find(s => s.service === service);\n  const m2Service = month2Analysis.service_breakdown.find(s => s.service === service);\n  \n  const m1Cost = m1Service?.total_cost || 0;\n  const m2Cost = m2Service?.total_cost || 0;\n  const diff = m2Cost - m1Cost;\n  const pctChange = m1Cost > 0 ? parseFloat(((diff / m1Cost) * 100).toFixed(2)) : (m2Cost > 0 ? 100 : 0);\n  \n  serviceComparison.push({\n    service,\n    month1_cost: m1Cost,\n    month2_cost: m2Cost,\n    difference: parseFloat(diff.toFixed(2)),\n    percentage_change: pctChange\n  });\n}\n\nserviceComparison.sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));\n\n// Multi-month trend analysis (if more than 2 months)\nlet monthlyTrend = null;\nif (comparisonType === 'multi-month' && months.length > 2) {\n  const trendData = [];\n  \n  for (let i = 0; i < months.length; i++) {\n    const month = months[i];\n    const monthRawData = allMonthsData[month.name];\n    const monthAnalysis = processMonthData(monthRawData, month);\n    const monthSpikes = detectSpikes(monthAnalysis.daily_costs, monthAnalysis.average_daily_cost);\n    \n    // Calculate MoM change\n    let momChange = 0;\n    let momPercentage = 0;\n    if (i > 0) {\n      const prevMonthTotal = trendData[i - 1].total_cost;\n      momChange = monthAnalysis.total_cost - prevMonthTotal;\n      momPercentage = prevMonthTotal > 0 ? parseFloat(((momChange / prevMonthTotal) * 100).toFixed(2)) : 0;\n    }\n    \n    trendData.push({\n      month_name: month.name,\n      total_cost: monthAnalysis.total_cost,\n      average_daily_cost: monthAnalysis.average_daily_cost,\n      spike_count: monthSpikes.length,\n      mom_change: parseFloat(momChange.toFixed(2)),\n      mom_percentage: momPercentage,\n      top_services: monthAnalysis.service_breakdown.slice(0, 5)\n    });\n  }\n  \n  // Calculate overall trend\n  const firstMonthCost = trendData[0].total_cost;\n  const lastMonthCost = trendData[trendData.length - 1].total_cost;\n  const overallChange = lastMonthCost - firstMonthCost;\n  const overallPercentage = firstMonthCost > 0 ? parseFloat(((overallChange / firstMonthCost) * 100).toFixed(2)) : 0;\n  \n  monthlyTrend = {\n    period: `${months[0].name} to ${months[months.length - 1].name}`,\n    month_count: months.length,\n    first_month_cost: firstMonthCost,\n    last_month_cost: lastMonthCost,\n    overall_change: parseFloat(overallChange.toFixed(2)),\n    overall_percentage: overallPercentage,\n    trend_direction: overallChange > 0 ? 'increasing' : (overallChange < 0 ? 'decreasing' : 'stable'),\n    monthly_breakdown: trendData\n  };\n}\n\nreturn [{\n  json: {\n    comparison_id: data.comparison_id,\n    comparison_type: comparisonType,\n    comparison_period: data.period_range || `${data.month1.name} vs ${data.month2.name}`,\n    generated_at: data.generated_at,\n    trigger_type: data.trigger_type,\n    summary: {\n      month1_name: data.month1.name,\n      month1_total: month1Analysis.total_cost,\n      month1_avg_daily: month1Analysis.average_daily_cost,\n      month2_name: data.month2.name,\n      month2_total: month2Analysis.total_cost,\n      month2_avg_daily: month2Analysis.average_daily_cost,\n      difference: parseFloat(costDifference.toFixed(2)),\n      percentage_change: percentageChange,\n      trend: costDifference > 0 ? 'increase' : (costDifference < 0 ? 'decrease' : 'stable')\n    },\n    month1_details: {\n      total_cost: month1Analysis.total_cost,\n      daily_costs: month1Analysis.daily_costs,\n      service_breakdown: month1Analysis.service_breakdown.slice(0, 10),\n      spike_count: month1Spikes.length,\n      spikes: month1Spikes\n    },\n    month2_details: {\n      total_cost: month2Analysis.total_cost,\n      daily_costs: month2Analysis.daily_costs,\n      service_breakdown: month2Analysis.service_breakdown.slice(0, 10),\n      spike_count: month2Spikes.length,\n      spikes: month2Spikes\n    },\n    service_comparison: serviceComparison.slice(0, 15),\n    needs_drilldown: month2Spikes.length > 0,\n    // Multi-month data\n    monthly_trend: monthlyTrend\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1744,
+        96
+      ],
+      "id": "e855f87a-b75a-4d11-b05b-2cc327899e8c",
+      "name": "Analyze Costs & Detect Spikes"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-spikes",
+              "leftValue": "={{ $json.needs_drilldown }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1520,
+        96
+      ],
+      "id": "47dd3b46-bb5f-4310-aa79-c02e731d7075",
+      "name": "Has Spikes?"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare drill-down queries for spike periods in Month 2\nconst analysis = $input.first().json;\nconst spikes = analysis.month2_details.spikes || [];\n\nif (spikes.length === 0) {\n  return [];\n}\n\n// Get unique spike dates\nconst spikeDates = [...new Set(spikes.map(s => s.date))];\n\n// For each spike date, we'll query multiple dimensions\nconst queries = [];\n\nfor (const date of spikeDates.slice(0, 5)) { // Limit to top 5 spike days\n  const nextDay = new Date(date);\n  nextDay.setDate(nextDay.getDate() + 1);\n  const endDate = nextDay.toISOString().split('T')[0];\n  \n  // Query 1: By SERVICE\n  queries.push({\n    spike_date: date,\n    dimension: 'SERVICE',\n    command: `aws ce get-cost-and-usage --time-period Start=${date},End=${endDate} --granularity DAILY --metrics UnblendedCost --group-by Type=DIMENSION,Key=SERVICE`\n  });\n  \n  // Query 2: By REGION\n  queries.push({\n    spike_date: date,\n    dimension: 'REGION',\n    command: `aws ce get-cost-and-usage --time-period Start=${date},End=${endDate} --granularity DAILY --metrics UnblendedCost --group-by Type=DIMENSION,Key=REGION`\n  });\n  \n  // Query 3: By INSTANCE_TYPE\n  queries.push({\n    spike_date: date,\n    dimension: 'INSTANCE_TYPE',\n    command: `aws ce get-cost-and-usage --time-period Start=${date},End=${endDate} --granularity DAILY --metrics UnblendedCost --group-by Type=DIMENSION,Key=INSTANCE_TYPE`\n  });\n  \n  // Query 4: By USAGE_TYPE_GROUP\n  queries.push({\n    spike_date: date,\n    dimension: 'USAGE_TYPE_GROUP',\n    command: `aws ce get-cost-and-usage --time-period Start=${date},End=${endDate} --granularity DAILY --metrics UnblendedCost --group-by Type=DIMENSION,Key=USAGE_TYPE_GROUP`\n  });\n}\n\nreturn queries.map(q => ({ json: { ...analysis, drill_query: q } }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1296,
+        0
+      ],
+      "id": "19d50f0e-8d37-47f2-9ff4-6c274487550b",
+      "name": "Prepare Drill-Down Queries"
+    },
+    {
+      "parameters": {
+        "command": "={{ $json.drill_query.command }}"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -1072,
+        0
+      ],
+      "id": "af589c94-4337-4355-a430-ecb0a631d44d",
+      "name": "Execute Drill-Down",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse drill-down results\nconst drillDownItems = $input.all();\nconst drillDownResults = {};\n\n// Get the original analysis from the Prepare node\nconst prepareItems = $('Prepare Drill-Down Queries').all();\nconst originalAnalysis = prepareItems.length > 0 ? prepareItems[0].json : {};\n\n// Process drill-down results\nfor (let i = 0; i < drillDownItems.length && i < prepareItems.length; i++) {\n  const result = drillDownItems[i].json;\n  const queryInfo = prepareItems[i].json.drill_query;\n  \n  if (!queryInfo || result.stderr) {\n    continue; // Skip errors or missing query info\n  }\n  \n  try {\n    const data = JSON.parse(result.stdout);\n    const spikeDate = queryInfo.spike_date;\n    const dimension = queryInfo.dimension;\n    \n    if (!drillDownResults[spikeDate]) {\n      drillDownResults[spikeDate] = {};\n    }\n    \n    const breakdown = [];\n    for (const period of (data.ResultsByTime || [])) {\n      for (const group of (period.Groups || [])) {\n        const key = group.Keys[0] || 'Unknown';\n        const cost = parseFloat(group.Metrics?.UnblendedCost?.Amount || 0);\n        breakdown.push({ key, cost: parseFloat(cost.toFixed(2)) });\n      }\n    }\n    \n    breakdown.sort((a, b) => b.cost - a.cost);\n    drillDownResults[spikeDate][dimension] = breakdown.slice(0, 5);\n  } catch (e) {\n    // Skip parsing errors\n    continue;\n  }\n}\n\n// Safety check for month2_details and spikes\nif (!originalAnalysis.month2_details || !originalAnalysis.month2_details.spikes) {\n  return [{\n    json: {\n      ...originalAnalysis,\n      drill_down_complete: true\n    }\n  }];\n}\n\n// Attach drill-down results to spikes\nconst enhancedSpikes = originalAnalysis.month2_details.spikes.map(spike => {\n  const rootCauses = drillDownResults[spike.date] || {};\n  return { ...spike, root_causes: rootCauses };\n});\n\nreturn [{\n  json: {\n    ...originalAnalysis,\n    month2_details: {\n      ...originalAnalysis.month2_details,\n      spikes: enhancedSpikes\n    },\n    drill_down_complete: true\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -848,
+        0
+      ],
+      "id": "66243572-b939-4afb-b728-43f31f94d28f",
+      "name": "Parse Drill-Down Results"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pass through - no drill-down needed\nconst data = $input.first().json;\nreturn [{ json: data }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -848,
+        192
+      ],
+      "id": "13f0391d-3c57-426e-9dd7-d4eedda9996c",
+      "name": "No Drill-Down Needed"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Generate JSON report\nconst analysis = $input.first().json;\n\n// Safety check - ensure we have basic analysis data\nif (!analysis) {\n  throw new Error('No analysis data received');\n}\n\n// Build recommendations\nconst recommendations = [];\n\n// Use optional chaining and safe defaults\nconst percentageChange = analysis.summary?.percentage_change || 0;\nconst spikeCount = analysis.month2_details?.spike_count || 0;\nconst month2Name = analysis.summary?.month2_name || 'Month 2';\n\nif (percentageChange > 20) {\n  recommendations.push({\n    priority: 'high',\n    category: 'cost_increase',\n    message: `Significant cost increase of ${percentageChange.toFixed(2)}% detected. Review top services for optimization opportunities.`\n  });\n}\n\nif (spikeCount > 0) {\n  recommendations.push({\n    priority: 'high',\n    category: 'spike_detected',\n    message: `${spikeCount} cost spike(s) detected in ${month2Name}. Investigate root causes to prevent recurrence.`\n  });\n}\n\n// Find services with biggest increases\nconst topIncreasers = (analysis.service_comparison || [])\n  .filter(s => s && s.percentage_change > 50 && s.difference > 10)\n  .slice(0, 3);\n\nfor (const service of topIncreasers) {\n  recommendations.push({\n    priority: 'medium',\n    category: 'service_optimization',\n    message: `${service.service} increased by ${service.percentage_change}% ($${service.difference.toFixed(2)}). Consider rightsizing or implementing cost controls.`\n  });\n}\n\n// Check for new services\nconst newServices = (analysis.service_comparison || [])\n  .filter(s => s && s.month1_cost === 0 && s.month2_cost > 10);\n\nfor (const service of newServices) {\n  recommendations.push({\n    priority: 'info',\n    category: 'new_service',\n    message: `New service detected: ${service.service} ($${service.month2_cost.toFixed(2)}). Ensure proper tagging and budgets are in place.`\n  });\n}\n\n// Build all month analyses for multi-month reports (DECLARE BEFORE jsonReport)\nconst all_month_analyses = [];\nif (analysis.comparison_type === 'multi-month' && analysis.monthly_trend && analysis.monthly_trend.monthly_breakdown) {\n  for (const monthData of analysis.monthly_trend.monthly_breakdown) {\n    all_month_analyses.push({\n      name: monthData.month_name,\n      total_cost: monthData.total_cost || 0,\n      average_daily_cost: monthData.average_daily_cost || 0,\n      top_services: monthData.top_services || [],\n      spike_count: monthData.spike_count || 0\n    });\n  }\n}\n\n// Now build the JSON report (all_month_analyses is already declared)\nconst jsonReport = {\n  report_metadata: {\n    report_id: analysis.comparison_id || 'unknown',\n    report_type: 'billing_comparison',\n    generated_at: analysis.generated_at || new Date().toISOString(),\n    trigger_type: analysis.trigger_type || 'unknown',\n    comparison_period: analysis.comparison_period || 'unknown'\n  },\n  summary: analysis.summary || {},\n  month1_analysis: {\n    name: analysis.summary?.month1_name || 'Month 1',\n    total_cost: analysis.month1_details?.total_cost || 0,\n    average_daily_cost: analysis.summary?.month1_avg_daily || 0,\n    top_services: analysis.month1_details?.service_breakdown || [],\n    spike_count: analysis.month1_details?.spike_count || 0,\n    spikes: analysis.month1_details?.spikes || []\n  },\n  month2_analysis: {\n    name: analysis.summary?.month2_name || 'Month 2',\n    total_cost: analysis.month2_details?.total_cost || 0,\n    average_daily_cost: analysis.summary?.month2_avg_daily || 0,\n    top_services: analysis.month2_details?.service_breakdown || [],\n    spike_count: analysis.month2_details?.spike_count || 0,\n    spikes: analysis.month2_details?.spikes || []\n  },\n  all_month_analyses: all_month_analyses,\n  service_comparison: analysis.service_comparison || [],\n  recommendations: recommendations,\n  daily_breakdown: {\n    month1: analysis.month1_details?.daily_costs || [],\n    month2: analysis.month2_details?.daily_costs || []\n  },\n  monthly_trend: analysis.monthly_trend || null\n};\n\nreturn [{\n  json: {\n    report_json: JSON.stringify(jsonReport, null, 2),\n    analysis: analysis\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -624,
+        96
+      ],
+      "id": "a9486b81-d4fb-4ba7-b3c4-237aeab51268",
+      "name": "Generate JSON Report"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Generate comprehensive markdown and prepare file saving\nconst data = $input.first().json;\nconst analysis = data.analysis || {};\nconst reportJson = JSON.parse(data.report_json || '{}');\nconst summary = analysis.summary || {};\nconst month1Details = analysis.month1_details || {};\nconst month2Details = analysis.month2_details || {};\nconst comparisonId = analysis.comparison_id || 'report';\n\n// Helper function to format currency\nconst fmt = (num) => typeof num === 'number' ? num.toFixed(2) : '0.00';\n\n// Helper function to get trend emoji\nconst getTrendEmoji = (trend) => trend === 'increase' ? '\ud83d\udcc8' : (trend === 'decrease' ? '\ud83d\udcc9' : '\u27a1\ufe0f');\n\n// Generate Executive Summary - show all months for multi-month\nlet execSummary = '';\nconst monthlyTrend = analysis.monthly_trend;\n\nif (analysis.comparison_type === 'multi-month' && monthlyTrend && monthlyTrend.monthly_breakdown) {\n  const months = monthlyTrend.monthly_breakdown;\n  execSummary = '| Metric |';\n  for (const m of months) { execSummary += ` ${m.month_name} |`; }\n  execSummary += '\\n|--------|';\n  for (let i = 0; i < months.length; i++) { execSummary += '---------|'; }\n  execSummary += '\\n| **Total Cost** |';\n  for (const m of months) { execSummary += ` $${fmt(m.total_cost)} |`; }\n  execSummary += '\\n| **Avg Daily** |';\n  for (const m of months) { execSummary += ` $${fmt(m.average_daily_cost)} |`; }\n  execSummary += '\\n| **Spike Days** |';\n  for (const m of months) { execSummary += ` ${m.spike_count || 0} |`; }\n  execSummary += `\\n\\n**Overall:** ${getTrendEmoji(monthlyTrend.trend_direction)} $${fmt(monthlyTrend.overall_change)} (${fmt(monthlyTrend.overall_percentage)}%) from ${months[0].month_name} to ${months[months.length-1].month_name}`;\n} else {\n  execSummary = `| Metric | ${summary.month1_name || 'Month 1'} | ${summary.month2_name || 'Month 2'} | Change |\n|--------|---------|---------|--------|\n| **Total Cost** | $${fmt(summary.month1_total)} | $${fmt(summary.month2_total)} | ${getTrendEmoji(summary.trend)} $${fmt(summary.difference)} (${fmt(summary.percentage_change)}%) |\n| **Avg Daily Cost** | $${fmt(summary.month1_avg_daily)} | $${fmt(summary.month2_avg_daily)} | $${fmt((summary.month2_avg_daily || 0) - (summary.month1_avg_daily || 0))} |\n| **Spike Days** | ${month1Details.spike_count || 0} | ${month2Details.spike_count || 0} | ${month2Details.spike_count > month1Details.spike_count ? '\\u26a0\\ufe0f' : '\\u2705'} |`;\n}\n\n// Generate Service Comparison Table\nlet serviceTable = '';\nconst topServices = (analysis.service_comparison || []).slice(0, 10);\nconst isMultiMonth = analysis.comparison_type === 'multi-month';\n\nif (isMultiMonth) {\n  serviceTable += `*Showing comparison between first month (${summary.month1_name}) and last month (${summary.month2_name}). See Multi-Month Trend section below for complete month-by-month progression.*\\n\\n`;\n}\n\nfor (const svc of topServices) {\n  const emoji = svc.difference > 0 ? '\ud83d\udcc8' : (svc.difference < 0 ? '\ud83d\udcc9' : '\u27a1\ufe0f');\n  serviceTable += `${emoji} **${svc.service}**\\n   - ${summary.month1_name}: $${fmt(svc.month1_cost)}\\n   - ${summary.month2_name}: $${fmt(svc.month2_cost)}\\n   - Change: $${fmt(Math.abs(svc.difference))} (${fmt(svc.percentage_change)}%)\\n\\n`;\n}\n\n// Generate Spike Analysis for all months in multi-month reports\nlet spikeSection = '';\n// monthlyTrend already declared above\n\nif (analysis.comparison_type === 'multi-month' && monthlyTrend && monthlyTrend.monthly_breakdown) {\n  // Show spikes for ALL months\n  let totalSpikes = 0;\n  let allSpikesData = [];\n  \n  // Collect spike data for ALL months\n  const jsonData = reportJson;\n  \n  if (jsonData.all_month_analyses && jsonData.all_month_analyses.length > 0) {\n    // Multi-month: Get spikes from all months\n    for (const monthAnalysis of jsonData.all_month_analyses) {\n      if (monthAnalysis.spike_count > 0) {\n        allSpikesData.push({ \n          month: monthAnalysis.name, \n          spike_count: monthAnalysis.spike_count \n        });\n      }\n    }\n  } else {\n    // 2-month: Use legacy method\n    if (jsonData.month1_analysis && jsonData.month1_analysis.spikes && jsonData.month1_analysis.spikes.length > 0) {\n      allSpikesData.push({ month: jsonData.month1_analysis.name, spikes: jsonData.month1_analysis.spikes });\n    }\n    if (jsonData.month2_analysis && jsonData.month2_analysis.spikes && jsonData.month2_analysis.spikes.length > 0) {\n      allSpikesData.push({ month: jsonData.month2_analysis.name, spikes: jsonData.month2_analysis.spikes });\n    }\n  }\n  \n  // Calculate total spikes from trend data\n  for (const m of monthlyTrend.monthly_breakdown) {\n    totalSpikes += m.spike_count || 0;\n  }\n  \n  if (totalSpikes > 0) {\n    spikeSection = `Detected **${totalSpikes}** total spike day(s) across all months.\\n\\n`;\n    \n    // Show spikes by month - ALL months\n    for (const monthData of allSpikesData) {\n      const spike_count = monthData.spike_count || (monthData.spikes ? monthData.spikes.length : 0);\n      if (spike_count > 0) {\n        spikeSection += `### ${monthData.month} - ${spike_count} Spike(s)\\n\\n`;\n        \n        // If we have detailed spike data, show it\n        if (monthData.spikes && monthData.spikes.length > 0) {\n          for (const spike of monthData.spikes) {\n            spikeSection += `**${spike.date}** (Week ${spike.week}): $${fmt(spike.cost)} (${spike.spike_factor?.toFixed(2)}x avg, +${fmt(spike.deviation_percentage)}%)\\n`;\n            if (spike.root_causes && spike.root_causes.SERVICE && spike.root_causes.SERVICE.length > 0) {\n              spikeSection += `  - Top: ${spike.root_causes.SERVICE[0].key} ($${fmt(spike.root_causes.SERVICE[0].cost)})\\n`;\n            }\n          }\n        } else {\n          // Show count only if detailed data not available\n          spikeSection += `${spike_count} spike day(s) detected in this month.\\n`;\n        }\n        spikeSection += `\\n`;\n      }\n    }\n  } else {\n    spikeSection = `\u2705 No significant cost spikes detected across all months.\\n`;\n  }\n} else {\n  // 2-month comparison - show only last month spikes\n  const spikes = month2Details.spikes || [];\n  if ((month2Details.spikes || []).length > 0) {\n    spikeSection = `Detected **${(month2Details.spikes || []).length}** spike day(s) with costs >50% above average.\\n\\n`;\n    for (const spike of spikes) {\n      spikeSection += `### \ud83d\udea8 Spike on ${spike.date} (Week ${spike.week})\\n\\n`;\n      spikeSection += `- **Cost:** $${fmt(spike.cost)} (${spike.spike_factor?.toFixed(2) || '0.00'}x average)\\n`;\n      spikeSection += `- **Deviation:** $${fmt(spike.deviation)} above baseline (${fmt(spike.deviation_percentage)}%)\\n\\n`;\n      \n      const rootCauses = spike.root_causes || {};\n      if (rootCauses.SERVICE && rootCauses.SERVICE.length > 0) {\n        spikeSection += `**Top Services:**\\n`;\n        rootCauses.SERVICE.slice(0, 3).forEach(s => {\n          spikeSection += `- ${s.key}: $${fmt(s.cost)}\\n`;\n        });\n        spikeSection += `\\n`;\n      }\n      if (rootCauses.REGION && rootCauses.REGION.length > 0) {\n        spikeSection += `**Top Regions:**\\n`;\n        rootCauses.REGION.slice(0, 3).forEach(r => {\n          spikeSection += `- ${r.key}: $${fmt(r.cost)}\\n`;\n        });\n        spikeSection += `\\n`;\n      }\n      spikeSection += `---\\n\\n`;\n    }\n  } else {\n    spikeSection = `\u2705 No significant cost spikes detected in ${summary.month2_name || 'Month 2'}.\\n`;\n  }\n}\n\n// Generate Recommendations\nconst recommendations = reportJson.recommendations || [];\nlet highPriorityRecs = '';\nlet mediumPriorityRecs = '';\nlet infoRecs = '';\nfor (const rec of recommendations) {\n  if (rec.priority === 'high') {\n    highPriorityRecs += `- \ud83d\udd34 **${rec.category}:** ${rec.message}\\n`;\n  } else if (rec.priority === 'medium') {\n    mediumPriorityRecs += `- \ud83d\udfe1 **${rec.category}:** ${rec.message}\\n`;\n  } else {\n    infoRecs += `- \ud83d\udd35 **${rec.category}:** ${rec.message}\\n`;\n  }\n}\n\n// Generate Multi-Month Trend Section (if applicable)\nlet multiMonthSection = '';\n// monthlyTrend already declared above - reusing it\nif (analysis.comparison_type === 'multi-month' && monthlyTrend && monthlyTrend.monthly_breakdown) {\n  multiMonthSection = `## \ud83d\udcca Multi-Month Trend Analysis\\n\\n`;\n  multiMonthSection += `**Period:** ${monthlyTrend.period}\\n`;\n  multiMonthSection += `**Total Months:** ${monthlyTrend.month_count}\\n`;\n  multiMonthSection += `**Overall Change:** ${getTrendEmoji(monthlyTrend.trend_direction)} $${fmt(monthlyTrend.overall_change)} (${fmt(monthlyTrend.overall_percentage)}%)\\n`;\n  multiMonthSection += `**Trend:** ${monthlyTrend.trend_direction}\\n\\n`;\n  \n  multiMonthSection += `### Month-by-Month Progression\\n\\n`;\n  multiMonthSection += `| Month | Total Cost | Avg Daily | Change | % Change | Spikes |\\n`;\n  multiMonthSection += `|-------|------------|-----------|--------|----------|--------|\\n`;\n  \n  for (const month of monthlyTrend.monthly_breakdown) {\n    const changeStr = month.mom_change !== 0 ? `$${fmt(month.mom_change)}` : '-';\n    const pctStr = month.mom_percentage !== 0 ? `${fmt(month.mom_percentage)}%` : '-';\n    const trendEmoji = month.mom_change > 0 ? '\ud83d\udcc8' : (month.mom_change < 0 ? '\ud83d\udcc9' : '\u27a1\ufe0f');\n    multiMonthSection += `| ${month.month_name} | $${fmt(month.total_cost)} | $${fmt(month.average_daily_cost)} | ${trendEmoji} ${changeStr} | ${pctStr} | ${month.spike_count} |\\n`;\n  }\n  \n  multiMonthSection += `\\n### Key Observations\\n\\n`;\n  multiMonthSection += `- **First Month (${monthlyTrend.monthly_breakdown[0].month_name}):** $${fmt(monthlyTrend.first_month_cost)}\\n`;\n  multiMonthSection += `- **Last Month (${monthlyTrend.monthly_breakdown[monthlyTrend.monthly_breakdown.length - 1].month_name}):** $${fmt(monthlyTrend.last_month_cost)}\\n`;\n  multiMonthSection += `- **Net Change:** $${fmt(monthlyTrend.overall_change)} (${fmt(monthlyTrend.overall_percentage)}%)\\n`;\n  multiMonthSection += `- **Trend Direction:** ${monthlyTrend.trend_direction}\\n\\n`;\n  \n  multiMonthSection += `---\\n\\n`;\n}\n\n// Build the complete Markdown document\nconst markdown = `# AWS Billing Comparison Report\n\n**Period:** ${analysis.comparison_period || 'Unknown'}  \n**Generated:** ${new Date(analysis.generated_at || Date.now()).toLocaleString()}  \n**Report ID:** ${comparisonId}  \n**Type:** ${analysis.comparison_type || '2-month'}  \n**Trigger:** ${analysis.trigger_type || 'Unknown'}  \n\n---\n\n## \ud83d\udcca Executive Summary\n\n${execSummary}\n\n> ${summary.trend === 'increase' ? '\u26a0\ufe0f **Alert:** Cost increased by +' + fmt(summary.percentage_change) + '%' : summary.trend === 'decrease' ? '\u2705 **Success:** Cost decreased by ' + fmt(Math.abs(summary.percentage_change)) + '%' : '\u27a1\ufe0f **Stable:** Costs remained relatively stable'}\n\n---\n\n## \ud83d\udcb0 Top Service Changes\n\n${serviceTable || 'No service data available'}\n\n---\n\n${multiMonthSection}## \ud83d\udea8 Cost Spike Analysis - ${summary.month2_name || 'Month 2'}\n\n${spikeSection}\n\n---\n\n## \ud83d\udca1 Recommendations\n\n### High Priority\n${highPriorityRecs || '- No high priority recommendations\\n'}\n\n### Medium Priority\n${mediumPriorityRecs || '- No medium priority recommendations\\n'}\n\n### Information\n${infoRecs || '- No informational items\\n'}\n\n---\n\n## \ud83d\udcc8 Service Breakdown by Month\n\n${\n  (() => {\n    let breakdownSection = '';\n    \n    if (analysis.comparison_type === 'multi-month' && monthlyTrend && monthlyTrend.monthly_breakdown) {\n      // Multi-month: Show all months\n      for (const monthData of monthlyTrend.monthly_breakdown) {\n        breakdownSection += `### ${monthData.month_name} ($${fmt(monthData.total_cost)})\\n\\n`;\n        breakdownSection += `| Service | Cost | % of Total |\\n`;\n        breakdownSection += `|---------|------|------------|\\n`;\n        \n        if (monthData.top_services && monthData.top_services.length > 0) {\n          for (const svc of monthData.top_services) {\n            const pct = monthData.total_cost > 0 ? ((svc.total_cost / monthData.total_cost) * 100).toFixed(2) : '0.00';\n            breakdownSection += `| ${svc.service} | $${fmt(svc.total_cost)} | ${pct}% |\\n`;\n          }\n        } else {\n          breakdownSection += `| No data | - | - |\\n`;\n        }\n        \n        breakdownSection += `\\n---\\n\\n`;\n      }\n    } else {\n      // 2-month: Show both months\n      breakdownSection += `### ${summary.month1_name || 'Month 1'}\\n\\n`;\n      breakdownSection += `| Service | Cost | % of Total |\\n`;\n      breakdownSection += `|---------|------|------------|\\n`;\n      breakdownSection += (month1Details.service_breakdown || []).slice(0, 10).map(s => \n        `| ${s.service} | $${fmt(s.total_cost)} | ${fmt(s.percentage)}% |`\n      ).join('\\n') || '| No data | - | - |';\n      breakdownSection += `\\n\\n---\\n\\n`;\n      \n      breakdownSection += `### ${summary.month2_name || 'Month 2'}\\n\\n`;\n      breakdownSection += `| Service | Cost | % of Total |\\n`;\n      breakdownSection += `|---------|------|------------|\\n`;\n      breakdownSection += (month2Details.service_breakdown || []).slice(0, 10).map(s => \n        `| ${s.service} | $${fmt(s.total_cost)} | ${fmt(s.percentage)}% |`\n      ).join('\\n') || '| No data | - | - |';\n    }\n    \n    return breakdownSection;\n  })()\n}\n\n---\n\n## \ud83d\udcdd Daily Cost Timeline - ${summary.month2_name || 'Month 2'}\n\n| Date | Cost | Week | Status |\n|------|------|------|--------|\n${(month2Details.daily_costs || []).map(day => {\n  const isSpike = (month2Details.spikes || []).some(s => s.date === day.date);\n  return `| ${day.date} | $${fmt(day.cost)} | Week ${day.week || 'N/A'} | ${isSpike ? '\ud83d\udea8 SPIKE' : '\u2705'} |`;\n}).join('\\n') || '| No data | - | - | - |'}\n\n---\n\n## \ud83d\udd0d Key Insights\n\n### Cost Trends\n- **Overall Trend:** ${summary.trend || 'stable'}\n- **Total Change:** $${fmt(Math.abs(summary.difference || 0))} (${summary.trend === 'increase' ? 'increase' : (summary.trend === 'decrease' ? 'decrease' : 'no change')})\n- **Biggest Changer:** ${topServices[0]?.service || 'N/A'} (${topServices[0]?.difference > 0 ? '+' : ''}$${fmt(topServices[0]?.difference || 0)})\n\n### Anomalies\n- **Spike Count:** ${(month2Details.spikes || []).length} spike(s) detected\n- **Spikes Need Attention:** ${(month2Details.spikes || []).length >= 3 ? 'YES \u26a0\ufe0f' : 'NO \u2705'}\n\n---\n\n## \u2705 Action Items\n\nBased on this analysis:\n\n**Immediate Actions (This Week)**\n- [ ] ${(month2Details.spikes || []).length > 0 ? `Investigate ${(month2Details.spikes || []).length} cost spike(s)` : 'Monitor costs for anomalies'}\n- [ ] ${recommendations.filter(r => r.priority === 'high').length > 0 ? 'Address high-priority recommendations' : 'Review cost optimization opportunities'}\n\n**Short-term Actions (This Month)**\n- [ ] Review and optimize top 3 services\n- [ ] Implement cost alerts if not already in place\n- [ ] Update budget allocations based on trends\n\n---\n\n*Report generated by AWS Billing Comparison System*  \n*JSON Report: /tmp/aws-billing-reports/${comparisonId}.json*  \n*For customization, see templates/README.md*\n`;\n\n// Escape single quotes for shell command\nconst escapedMarkdown = markdown.replace(/'/g, \"'\\\\''\" );\nconst escapedJson = data.report_json.replace(/'/g, \"'\\\\''\" );\n\nreturn [{\n  json: {\n    ...data,\n    markdown_content: markdown,\n    json_path: `/tmp/aws-billing-reports/${comparisonId}.json`,\n    markdown_path: `/tmp/aws-billing-reports/${comparisonId}.md`,\n    escaped_markdown: escapedMarkdown,\n    escaped_json: escapedJson\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        96
+      ],
+      "id": "e7dc3823-37af-448e-aa96-052dbbc5a79b",
+      "name": "Generate Markdown Content"
+    },
+    {
+      "parameters": {
+        "command": "=mkdir -p /tmp/aws-billing-reports && echo '{{ $json.escaped_json }}' > '{{ $json.json_path }}' && echo '{{ $json.escaped_markdown }}' > '{{ $json.markdown_path }}' && echo 'Files saved: {{ $json.json_path }} and {{ $json.markdown_path }}'"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        624,
+        96
+      ],
+      "id": "2fd3c776-07c8-425e-a1c1-e81da1bac441",
+      "name": "Save Both Files",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Restore original data after file save - INCLUDING LLM summary\nconst dataWithLLM = $('Attach LLM Summary').first().json;\nreturn [{ json: dataWithLLM }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        96
+      ],
+      "id": "28403e51-2656-4cb8-a916-35f6c5e37ca1",
+      "name": "Restore Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build minimal webhook response - only summary and file paths\nconst data = $input.first().json;\nconst analysis = data.analysis || {};\n\n// Get LLM summary\nconst llmSummary = data.llm_summary || 'Summary not available';\n\n// Get actual file paths from previous node\nconst markdownNodeData = $('Generate Markdown Content').first().json;\nconst jsonPath = markdownNodeData.json_path || `/tmp/aws-billing-reports/${analysis.comparison_id || 'report'}.json`;\nconst mdPath = markdownNodeData.markdown_path || `/tmp/aws-billing-reports/${analysis.comparison_id || 'report'}.md`;\n\n// Minimal response - only what user needs\nconst webhookResponse = {\n  summary: llmSummary,\n  reports: {\n    json: jsonPath,\n    markdown: mdPath\n  }\n};\n\nreturn [{ json: webhookResponse }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        96
+      ],
+      "id": "4eb81a70-008d-4706-982c-4c99779690ce",
+      "name": "Build Webhook Response"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1296,
+        96
+      ],
+      "id": "1ab4ca56-5129-47e2-b92c-1d675a3e7cde",
+      "name": "Webhook Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare data for LLM summarization\nconst data = $input.first().json;\nconst analysis = data.analysis || {};\nconst summary = analysis.summary || {};\nconst month2Details = analysis.month2_details || {};\nconst monthlyTrend = analysis.monthly_trend;\nconst reportJson = JSON.parse(data.report_json || '{}');\n\n// Build a focused prompt for the LLM\nlet prompt = `Analyze this AWS billing data and provide a summary covering:\n1. Cost overview (total costs and changes)\n2. Spike analysis (if any spikes detected, what caused them with percentage shares)\n3. Multiple recommendations (2-3 actionable cost optimization steps)\n4. Infrastructure stability assessment\n\n**Comparison Period:** ${analysis.comparison_period || 'Unknown'}\n\n`;\n\nif (analysis.comparison_type === 'multi-month' && monthlyTrend) {\n  prompt += `**Multi-Month Trend:**\n- Period: ${monthlyTrend.period}\n- First Month: $${monthlyTrend.first_month_cost?.toFixed(2) || '0.00'}\n- Last Month: $${monthlyTrend.last_month_cost?.toFixed(2) || '0.00'}\n- Overall Change: $${monthlyTrend.overall_change?.toFixed(2) || '0.00'} (${monthlyTrend.overall_percentage?.toFixed(2) || '0'}%)\n- Trend: ${monthlyTrend.trend_direction}\n\n`;\n} else {\n  prompt += `**Cost Comparison:**\n- ${summary.month1_name}: $${summary.month1_total?.toFixed(2) || '0.00'}\n- ${summary.month2_name}: $${summary.month2_total?.toFixed(2) || '0.00'}\n- Change: $${summary.difference?.toFixed(2) || '0.00'} (${summary.percentage_change?.toFixed(2) || '0'}%)\n\n`;\n}\n\n// Flag significant cost changes (>30%)\nconst percentageChange = Math.abs(summary.percentage_change || 0);\nif (percentageChange > 30) {\n  prompt += `\u26a0\ufe0f **SIGNIFICANT COST CHANGE DETECTED: ${summary.percentage_change?.toFixed(2)}%**\\n`;\n  prompt += `This is a major ${summary.trend === 'increase' ? 'INCREASE' : 'DECREASE'} that requires immediate attention.\\n\\n`;\n}\n\n// Filter out tax-caused spikes entirely\nconst spikes = month2Details.spikes || [];\nlet nonTaxSpikes = [];\n\nif (spikes.length > 0) {\n  for (const spike of spikes) {\n    if (spike.root_causes && spike.root_causes.SERVICE) {\n      const services = spike.root_causes.SERVICE;\n      const nonTaxServices = services.filter(s => !s.key.toLowerCase().includes('tax'));\n      \n      if (nonTaxServices.length > 0) {\n        const totalNonTaxCost = nonTaxServices.reduce((sum, s) => sum + (s.cost || 0), 0);\n        const totalCost = services.reduce((sum, s) => sum + (s.cost || 0), 0);\n        const nonTaxPercentage = (totalNonTaxCost / totalCost) * 100;\n        \n        // Only include spike if non-tax services are > 30% of the spike\n        if (nonTaxPercentage > 30) {\n          nonTaxSpikes.push({ ...spike, nonTaxServices, nonTaxPercentage });\n        }\n      }\n    }\n  }\n}\n\nif (nonTaxSpikes.length > 0) {\n  prompt += `**Daily Spikes Detected:** ${nonTaxSpikes.length} spike day(s)\\n`;\n  prompt += `**Spike Details:**\\n`;\n  \n  for (const spike of nonTaxSpikes.slice(0, 3)) {\n    prompt += `- Date: ${spike.date}, Total: $${spike.cost?.toFixed(2)} (${spike.spike_factor?.toFixed(2)}x avg)\\n`;\n    \n    // Add contributors with percentage share\n    if (spike.nonTaxServices && spike.nonTaxServices.length > 0) {\n      for (let i = 0; i < Math.min(3, spike.nonTaxServices.length); i++) {\n        const service = spike.nonTaxServices[i];\n        const percentage = (service.cost / spike.cost * 100).toFixed(1);\n        prompt += `  ${i === 0 ? 'Primary' : 'Contributing'}: ${service.key} - $${service.cost?.toFixed(2)} (${percentage}%)\\n`;\n      }\n    }\n  }\n  prompt += `\\n`;\n} else if (percentageChange <= 30) {\n  // Only say \"no spikes\" if there's also no significant cost change\n  prompt += `**Daily Spikes:** No significant daily cost spikes detected.\\n\\n`;\n}\n\n// Add top service changes with percentages (FILTER OUT TAX)\nconst topServices = (analysis.service_comparison || [])\n  .filter(svc => !svc.service.toLowerCase().includes('tax'))\n  .slice(0, 5);\n  \nif (topServices.length > 0) {\n  prompt += `**Top Service Changes (excluding tax):**\\n`;\n  for (const svc of topServices) {\n    const changeEmoji = Math.abs(svc.percentage_change) > 50 ? '\ud83d\udd25' : (svc.difference > 0 ? '\u2b06\ufe0f' : '\u2b07\ufe0f');\n    prompt += `${changeEmoji} ${svc.service}: ${svc.difference > 0 ? '+' : ''}$${svc.difference?.toFixed(2) || '0.00'} (${svc.percentage_change?.toFixed(2) || '0'}%)\\n`;\n  }\n  prompt += `\\n`;\n}\n\n// Add system recommendations\nconst recommendations = reportJson.recommendations || [];\nif (recommendations.length > 0) {\n  prompt += `**System Recommendations:**\\n`;\n  for (const rec of recommendations.slice(0, 5)) {\n    prompt += `- [${rec.priority}] ${rec.message}\\n`;\n  }\n}\n\nprompt += `\\n\\nProvide a 3-4 sentence summary that includes:\n- Total cost and trend with EMPHASIS on significant changes (>30%)\n- If cost change >30%, call this out as a SIGNIFICANT SPIKE/CHANGE\n- Spike analysis with percentage contributions (if any) OR confirmation of stability\n- 2-3 actionable cost reduction recommendations`;\n\nreturn [{\n  json: {\n    ...data,\n    llm_prompt: prompt\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        96
+      ],
+      "id": "eb64f338-a9c1-46c6-a9b6-13e42850aad1",
+      "name": "Prepare LLM Prompt"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.llm_prompt }}",
+        "options": {
+          "systemMessage": "You are an AWS cost analysis expert. Provide a concise summary in BULLET POINT format for quick scanning.\n\n**Required Format:**\n\u2022 **Cost Overview:** [Total costs and percentage change with SIGNIFICANT flag if >30%]\n\u2022 **Root Cause:** [Top 1-2 services with their percentage contributions]\n\u2022 **Recommendations:**\n  - [Action 1]\n  - [Action 2]\n  - [Action 3]\n\n**Rules:**\n1. Use bullet points (\u2022) for main sections\n2. Use dashes (-) for sub-items under Recommendations\n3. Keep each bullet point to ONE line maximum\n4. If cost change >30%, start with \"\ud83d\udea8 SIGNIFICANT SPIKE:\" or \"\u2705 SIGNIFICANT DECREASE:\"\n5. Show percentage contributions in parentheses: \"Service Name (45% of spike)\"\n6. DO NOT mention tax anywhere\n7. Be direct and scannable - no paragraphs\n\n**Example Output:**\n\u2022 \ud83d\udea8 SIGNIFICANT SPIKE: Costs increased 74% from $164 to $286\n\u2022 Root Cause: RDS (788% increase, $95) and EKS (364% increase, $43)\n\u2022 Recommendations:\n  - Rightsize RDS instances and consider Reserved Instances\n  - Optimize EKS pod scaling and implement cluster autoscaler\n  - Enable cost allocation tags and set budget alerts"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        -176,
+        96
+      ],
+      "id": "33b1fbe4-3cfd-4ddb-b55b-b85f2eee8f84",
+      "name": "LLM Summarizer"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Attach LLM summary to data\nconst llmData = $input.first().json;\n\n// Try multiple possible output fields from LangChain agent\nconst llmOutput = llmData.output || llmData.text || llmData.response || llmData.content || JSON.stringify(llmData);\n\nconst originalData = $('Generate JSON Report').first().json;\n\nreturn [{\n  json: {\n    ...originalData,\n    llm_summary: typeof llmOutput === 'string' ? llmOutput.trim() : 'Summary not available'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        96
+      ],
+      "id": "f45ecbb5-1c0c-41d4-b225-67611b54f192",
+      "name": "Attach LLM Summary"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -176,
+        272
+      ],
+      "id": "62f79eeb-1a06-4347-b567-6d06d0a1d68e",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "1FRD3cTkHsfCsBC0",
+          "name": "Groq account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger Webhook": {
+      "main": [
+        [
+          {
+            "node": "Date Calculator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly Cron Trigger": {
+      "main": [
+        [
+          {
+            "node": "Date Calculator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Date Calculator": {
+      "main": [
+        [
+          {
+            "node": "Build AWS Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build AWS Command": {
+      "main": [
+        [
+          {
+            "node": "Query All Months",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query All Months": {
+      "main": [
+        [
+          {
+            "node": "Parse All Months Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse All Months Data": {
+      "main": [
+        [
+          {
+            "node": "Analyze Costs & Detect Spikes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Costs & Detect Spikes": {
+      "main": [
+        [
+          {
+            "node": "Has Spikes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Spikes?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Drill-Down Queries",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Drill-Down Needed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Drill-Down Queries": {
+      "main": [
+        [
+          {
+            "node": "Execute Drill-Down",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Drill-Down": {
+      "main": [
+        [
+          {
+            "node": "Parse Drill-Down Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Drill-Down Results": {
+      "main": [
+        [
+          {
+            "node": "Generate JSON Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Drill-Down Needed": {
+      "main": [
+        [
+          {
+            "node": "Generate JSON Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate JSON Report": {
+      "main": [
+        [
+          {
+            "node": "Prepare LLM Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Markdown Content": {
+      "main": [
+        [
+          {
+            "node": "Save Both Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Both Files": {
+      "main": [
+        [
+          {
+            "node": "Restore Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Data": {
+      "main": [
+        [
+          {
+            "node": "Build Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Webhook Response": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare LLM Prompt": {
+      "main": [
+        [
+          {
+            "node": "LLM Summarizer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Summarizer": {
+      "main": [
+        [
+          {
+            "node": "Attach LLM Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach LLM Summary": {
+      "main": [
+        [
+          {
+            "node": "Generate Markdown Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "LLM Summarizer",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "9dcd9b50-0791-4a53-ad8e-8751e6109759",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "53be6320a5c81bd5cabd14d1539e9b0dcd016f76e42d6f8694ab79cdd60cda2d"
+  },
+  "id": "vB8zTmDDHNuNeL14",
+  "tags": []
+}

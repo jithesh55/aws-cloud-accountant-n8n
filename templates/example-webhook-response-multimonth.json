@@ -1,0 +1,88 @@
+{
+  "status": "success",
+  "comparison_id": "2025-06_to_2025-09_1729012345678",
+  "trigger_type": "manual",
+  "generated_at": "2025-10-15T10:30:25.652Z",
+  
+  "summary": {
+    "period": "2025-06 to 2025-09",
+    "comparison_type": "multi-month",
+    
+    "month1": {
+      "name": "2025-06",
+      "total_cost": 1200.00,
+      "avg_daily_cost": 40.00
+    },
+    
+    "month2": {
+      "name": "2025-09",
+      "total_cost": 1600.00,
+      "avg_daily_cost": 53.33
+    },
+    
+    "comparison": {
+      "difference": 400.00,
+      "percentage_change": 33.33,
+      "trend": "increase"
+    },
+    
+    "spikes": {
+      "detected": true,
+      "count": 2,
+      "requires_attention": false
+    },
+    
+    "recommendations": {
+      "total": 3,
+      "high_priority": 1,
+      "medium_priority": 1,
+      "info": 1
+    },
+    
+    "multi_month_trend": {
+      "month_count": 4,
+      "overall_change": 400.00,
+      "overall_percentage": 33.33,
+      "trend_direction": "increasing",
+      "first_month_cost": 1200.00,
+      "last_month_cost": 1600.00
+    }
+  },
+  
+  "top_service_changes": [
+    {
+      "service": "Amazon Simple Storage Service",
+      "change": 200.00,
+      "percentage": 40.0
+    },
+    {
+      "service": "Amazon RDS Service",
+      "change": 150.00,
+      "percentage": 25.0
+    },
+    {
+      "service": "Amazon Elastic Compute Cloud - Compute",
+      "change": 50.00,
+      "percentage": 8.3
+    }
+  ],
+  
+  "has_spikes": true,
+  "cost_change": 33.33,
+  "needs_review": true,
+  "report_available": true,
+  
+  "files": {
+    "json_available": true,
+    "markdown_available": true,
+    "json_report": "/tmp/aws-billing-reports/2025-06_to_2025-09_1729012345678.json",
+    "markdown_report": "/tmp/aws-billing-reports/2025-06_to_2025-09_1729012345678.md"
+  },
+  
+  "quick_insights": {
+    "biggest_increase": "Amazon Simple Storage Service",
+    "spike_warning": "Spikes detected - review recommended",
+    "cost_trend_message": "Significant cost increase - optimization needed"
+  }
+}
+

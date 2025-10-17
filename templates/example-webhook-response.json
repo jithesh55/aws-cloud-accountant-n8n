@@ -1,0 +1,79 @@
+{
+  "status": "success",
+  "comparison_id": "2025-08_vs_2025-09_1729012345678",
+  "trigger_type": "manual",
+  "generated_at": "2025-10-15T10:30:25.652Z",
+  
+  "summary": {
+    "period": "2025-08 vs 2025-09",
+    "comparison_type": "2-month",
+    
+    "month1": {
+      "name": "2025-08",
+      "total_cost": 1250.50,
+      "avg_daily_cost": 40.34
+    },
+    
+    "month2": {
+      "name": "2025-09",
+      "total_cost": 1480.25,
+      "avg_daily_cost": 49.34
+    },
+    
+    "comparison": {
+      "difference": 229.75,
+      "percentage_change": 18.36,
+      "trend": "increase"
+    },
+    
+    "spikes": {
+      "detected": true,
+      "count": 3,
+      "requires_attention": false
+    },
+    
+    "recommendations": {
+      "total": 5,
+      "high_priority": 2,
+      "medium_priority": 2,
+      "info": 1
+    }
+  },
+  
+  "top_service_changes": [
+    {
+      "service": "Amazon Elastic Compute Cloud - Compute",
+      "change": 150.00,
+      "percentage": 25.5
+    },
+    {
+      "service": "Amazon Simple Storage Service",
+      "change": 45.00,
+      "percentage": 15.2
+    },
+    {
+      "service": "Amazon RDS Service",
+      "change": 35.00,
+      "percentage": 12.8
+    }
+  ],
+  
+  "has_spikes": true,
+  "cost_change": 18.36,
+  "needs_review": true,
+  "report_available": true,
+  
+  "files": {
+    "json_available": true,
+    "markdown_available": true,
+    "json_report": "/tmp/aws-billing-reports/2025-08_vs_2025-09_1729012345678.json",
+    "markdown_report": "/tmp/aws-billing-reports/2025-08_vs_2025-09_1729012345678.md"
+  },
+  
+  "quick_insights": {
+    "biggest_increase": "Amazon Elastic Compute Cloud - Compute",
+    "spike_warning": "Spikes detected - review recommended",
+    "cost_trend_message": "Moderate cost change - monitor closely"
+  }
+}
+
