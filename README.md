@@ -1,7 +1,5 @@
 # AWS Billing Comparison Workflow
 
-**Status: ✅ Production Ready** | **Version: v1.1**
-
 ---
 
 ## 📋 What This Workflow Does
