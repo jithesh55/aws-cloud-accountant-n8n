@@ -576,7 +576,7 @@ Markdown: /tmp/aws-billing-reports/2025-06_vs_2025-07_xxx.md
 ## ⚙️ Configuration
 
 ### Workflow Location
-`/home/jithesh/projects/cloud-accountant/aws-billing-comparison/workflows/billing-comparison-workflow.json`
+`./workflows/billing-comparison-workflow.json`
 
 ### Import to n8n
 1. Open n8n dashboard

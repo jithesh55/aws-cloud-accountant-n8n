@@ -106,7 +106,7 @@ Attach this policy to your IAM user/role.
 1. Open n8n dashboard (http://localhost:5678)
 2. Click **"Workflows"** in sidebar
 3. Click **"Import from File"**
-4. Select: `/home/jithesh/projects/cloud-accountant/aws-billing-comparison/workflows/billing-comparison-workflow.json`
+4. Select: `./workflows/billing-comparison-workflow.json`
 5. Click **"Import"**
 
 ---
@@ -136,7 +136,6 @@ Attach this policy to your IAM user/role.
 ### Step 8: Make CLI Script Executable
 
 ```bash
-cd /home/jithesh/projects/cloud-accountant/aws-billing-comparison
 chmod +x scripts/trigger-comparison.sh
 ```
 
