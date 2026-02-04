@@ -16,6 +16,11 @@ Complete installation and configuration guide for the AWS Billing Comparison wor
 - **jq** (for pretty JSON formatting in CLI)
 - **Groq API Key** (for AI summaries)
 
+### EC2 Deployment Prerequisites
+- **EC2 Instance** with IAM role attached
+- **Docker** installed on the EC2 instance
+- **IAM Role** with Cost Explorer permissions (see Step 4 below)
+
 ---
 
 ## 🔧 Installation
@@ -137,6 +142,73 @@ Attach this policy to your IAM user/role.
 
 ```bash
 chmod +x scripts/trigger-comparison.sh
+```
+
+---
+
+## 🚀 EC2 Deployment with Docker
+
+### Step 1: Launch EC2 Instance
+
+1. **Launch EC2 Instance** (Amazon Linux 2 or Ubuntu)
+2. **Attach IAM Role** with Cost Explorer permissions (see Step 4 above)
+3. **Install Docker**:
+   ```bash
+   # Amazon Linux 2
+   sudo yum update -y
+   sudo yum install -y docker
+   sudo service docker start
+   sudo usermod -a -G docker ec2-user
+   
+   # Ubuntu
+   sudo apt update
+   sudo apt install -y docker.io
+   sudo systemctl start docker
+   sudo usermod -aG docker ubuntu
+   ```
+
+### Step 2: Build and Run n8n Container
+
+```bash
+# Build the custom n8n image with AWS CLI
+docker build -t aws-billing-n8n .
+
+# Run the container
+docker run -d \
+  --name n8n \
+  --restart always \
+  -p 5678:5678 \
+  -v n8n_data:/home/node/.n8n \
+  aws-billing-n8n
+```
+
+### Step 3: Verify IAM Role Access
+
+```bash
+# Test AWS access from container
+docker exec n8n aws sts get-caller-identity
+
+# Test Cost Explorer access
+docker exec n8n aws ce get-cost-and-usage \
+  --time-period Start=2025-08-01,End=2025-08-02 \
+  --granularity DAILY \
+  --metrics UnblendedCost
+```
+
+### Step 4: Import Workflow and Configure
+
+1. Access n8n at `http://your-ec2-public-ip:5678`
+2. Import workflow from `./workflows/billing-comparison-workflow.json`
+3. Configure Groq API credentials (if using AI summaries)
+4. Activate the workflow
+
+### Step 5: Update CLI Script for EC2
+
+```bash
+# Update webhook URL in CLI script
+./scripts/trigger-comparison.sh \
+  --from 2025-08 --to 2025-09 \
+  --webhook-url http://your-ec2-public-ip:5678/webhook/billing-comparison
 ```
 
 ---
