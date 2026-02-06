@@ -11,6 +11,22 @@ This n8n workflow automatically compares AWS billing data across months, detects
 
 ---
 
+## 🚀 Deployment Options
+
+### Local Development
+- **n8n** (self-hosted or cloud)
+- **AWS CLI** configured with credentials
+- **Bash** (for CLI script)
+
+### EC2 Deployment
+This workflow can be deployed on EC2 instances using IAM roles for authentication:
+- **IAM Role**: Attach a role with Cost Explorer permissions to your EC2 instance
+- **No Credentials Required**: The Docker container will automatically use the instance's IAM role
+- **Secure**: No need to store AWS credentials in the container or environment variables
+- **Docker Support**: Use the provided `Dockerfile` for containerized deployment
+
+---
+
 ## 🔄 Workflow Step-by-Step
 
 ### **Step 1: Trigger & Input Validation**
@@ -19,14 +35,23 @@ This n8n workflow automatically compares AWS billing data across months, detects
 
 **What it does:**
 - Receives input: `from_month` and `to_month` (format: YYYY-MM)
-- **Webhook**: Manual trigger via API call or CLI script
-- **Cron**: Automatic trigger (1st of month, 2 AM) - always last 2 months
+- **Webhook**: Manual trigger via API call or CLI script - supports any month range (2-month or multi-month)
+- **Cron**: Automatic trigger (1st of month, 2 AM) - compares last 2 months by default
+- **Multi-Month Support**: Can analyze any range of consecutive months (e.g., June 2025 → September 2025)
 
 **Output:**
 ```json
 {
   "from_month": "2025-06",
-  "to_month": "2025-09"
+  "to_month": "2025-09",
+  "comparison_type": "multi-month",
+  "month_count": 4,
+  "months": [
+    {"name": "2025-06", "start_date": "2025-06-01", "end_date": "2025-06-30"},
+    {"name": "2025-07", "start_date": "2025-07-01", "end_date": "2025-07-31"},
+    {"name": "2025-08", "start_date": "2025-08-01", "end_date": "2025-08-31"},
+    {"name": "2025-09", "start_date": "2025-09-01", "end_date": "2025-09-30"}
+  ]
 }
 ```
 
@@ -436,32 +461,65 @@ aws ce get-cost-and-usage \
 - **Manual (Webhook)**: Supports any month range (2-month or multi-month)
 - **Automatic (Cron)**: Runs 1st of month at 2 AM, always last 2 months
 
-### 2. **Spike Detection**
-- Threshold: >50% above average daily cost
-- Calculates spike factor (e.g., 2.3x average)
-- Tracks week-by-week patterns
+### 2. **Multi-Month Analysis**
+- **Flexible Range Support**: Compare any range of months (e.g., June 2025 → September 2025)
+- **Month-by-Month Progression**: Detailed analysis for each month in the range
+- **Trend Analysis**: Overall trend calculation (increasing/decreasing/stable)
+- **Cumulative Tracking**: Track changes across the entire period
 
-### 3. **Root Cause Analysis**
-- 4 dimensions: SERVICE, REGION, INSTANCE_TYPE, USAGE_TYPE_GROUP
-- Top 5 contributors per dimension
-- Only runs if spikes detected (performance optimization)
+### 3. **Regional Cost Analysis** 🌍
+- **AWS Region Breakdown**: Costs organized by AWS regions (us-east-1, ap-south-1, etc.)
+- **Regional Impact Assessment**: Identify which regions are driving cost changes
+- **Service-Region Mapping**: See which services are running in which regions
+- **Geographic Cost Shifts**: Detect unexpected regional spending patterns
 
-### 4. **Multi-Month Support**
-- Compares 3+ consecutive months
-- Month-by-month progression table
-- Shows ALL months in Service Breakdown and Spike Analysis
-- Executive Summary compares first vs last month
+### 4. **Enhanced Spike Detection**
+- **Multi-Dimensional Analysis**: Spike detection with Service + Region context
+- **Threshold Customization**: Configurable spike thresholds (default: >50% above average)
+- **Spike Factor Calculation**: Quantify how many times above average each spike is
+- **Week-by-Week Tracking**: Monitor spike patterns over time
 
-### 5. **AI-Powered Insights**
-- Uses Groq (Llama 3.3 70B) for intelligent summarization
-- Filters out tax-related charges
-- Identifies significant spikes (>30% change)
-- Provides actionable recommendations
+### 5. **Advanced Root Cause Analysis**
+- **4 Dimensions**: SERVICE, REGION, INSTANCE_TYPE, USAGE_TYPE_GROUP
+- **Combined Dimensions**: SERVICE_AND_REGION, INSTANCE_TYPE_AND_REGION for better context
+- **Top 5 Contributors**: Focus on the most significant cost drivers per dimension
+- **Service-Region Combinations**: Identify specific "Service | Region" pairs causing issues
 
-### 6. **Smart Recommendations**
-- **High Priority**: >20% cost increase or multiple spikes
-- **Medium Priority**: Service optimization opportunities
-- **Info**: New service alerts
+### 6. **AI-Powered Insights**
+- **Groq LLM Integration**: Uses Llama 3.3 70B for intelligent analysis
+- **Regional Context**: AI summaries include regional impact analysis
+- **Actionable Recommendations**: 2-3 specific next steps for cost optimization
+- **Tax Filtering**: Automatically excludes tax/VAT from analysis
+
+### 7. **Comprehensive Reporting**
+- **Multiple Formats**: JSON, Markdown, and PDF reports
+- **Regional Tables**: Dedicated sections for regional cost breakdown
+- **Spike Analysis**: Detailed breakdown of cost spikes with root causes
+- **Service Comparison**: Side-by-side comparison of service costs across periods
+- **Daily Timeline**: Day-by-day cost tracking with spike indicators
+
+### 8. **Smart Recommendations**
+- **High Priority**: >20% cost increase or multiple spikes detected
+- **Regional Alerts**: Notifications for significant regional spending changes
+- **Service Optimization**: Specific recommendations for high-growth services
+- **Infrastructure Stability**: Assessment of cost pattern stability
+
+### 9. **PDF Report Generation** 📄
+- **Professional Formatting**: Clean, printable PDF reports
+- **Regional Sections**: Dedicated pages for regional expenditure analysis
+- **Service Tables**: Organized tables showing service cost changes
+- **Spike Documentation**: Visual representation of cost spikes with root causes
+
+### 10. **Slack Integration** 💬
+- **Automatic Uploads**: PDF reports automatically uploaded to Slack
+- **Channel Notifications**: Post summaries to designated Slack channels
+- **File Sharing**: Share billing reports with team members via Slack
+
+### 11. **Performance Optimizations**
+- **Single AWS Query**: Fetch all months in one API call (not individual queries)
+- **Limited Drill-Down**: Top 5 spike days only to minimize API calls
+- **Conditional Analysis**: Drill-down only runs if spikes are detected
+- **Efficient Data Processing**: Optimized for large datasets and multiple months
 
 ---
 
@@ -521,22 +579,24 @@ aws ce get-cost-and-usage \
 
 ---
 
-## 🚀 Quick Start
+📊 AI-Powered Summary
 
-See **[SETUP.md](SETUP.md)** for installation and configuration.
+• 🚨 SIGNIFICANT SPIKE: Costs increased 74% from $164 to $286
+• Root Cause: RDS (788% increase, $95) and EKS (364% increase, $43)
+• Recommendations:
+  - Rightsize RDS instances
+  - Optimize EKS pod scaling
+  - Enable cost allocation tags
 
-### Basic Usage
-
-```bash
-# 2-month comparison
-./scripts/trigger-comparison.sh --from 2025-08 --to 2025-09
-
-# Multi-month trend (4 months)
-./scripts/trigger-comparison.sh --from 2025-06 --to 2025-09
+📁 Generated Reports
+JSON:     /tmp/aws-billing-reports/2025-06_vs_2025-07_xxx.json
+Markdown: /tmp/aws-billing-reports/2025-06_vs_2025-07_xxx.md
 ```
 
-**Output:**
-```
+---
+
+## 📁 Files Generated
+## 📁 Files Generated
 ======================================
 📊 AI-Powered Summary
 ======================================
